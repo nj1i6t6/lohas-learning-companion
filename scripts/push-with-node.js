@@ -78,7 +78,7 @@ const path = require('path');
 
   // Push
   const onAuth = () => {
-    if (ghToken) return { username: ghUsername || 'git', password: ghToken };
+    if (ghToken) return { username: 'token', password: ghToken };
     return {};
   };
 
