@@ -1,0 +1,289 @@
+﻿開發指南 (v2.0)
+文件目的
+本指南旨在提供一個從頂層設計到功能細節的全面性、一站式開發藍圖。文件整合了所有已確定的功能與新增建議，目標是打造一個功能強大、社群活躍、安全信賴、體驗卓越的「樂活學伴」整合服務平台，作為開發團隊的唯一技術參考依據。
+第一部：指導原則與核心架構
+1.1. 核心定位與設計原則
+* 平台定位： 本平台不僅是教育科技（Ed-Tech），而是定位於**「預防性健康福祉」（Preventative Wellness）**的服務。所有技術決策與功能實現，都必須圍繞此定位，旨在幫助熟齡族群預防認知衰退、克服社會孤立。
+* UI/UX 最高指導原則：「可及性優先」(Accessibility First)
+   * 視覺清晰： 預設字體不小於 16px，文字與背景對比度至少為 4.5:1 (WCAG AA級)，版面簡潔並善用留白。
+   * 互動直觀： 所有圖示必須配有文字標籤，可點擊目標最小為 44x44 dp/pt，核心操作以單指點擊完成，避免複雜手勢。
+   * 流程簡化： 核心流程（如報名）遵循「最多不超過3次點擊」原則。
+   * 輔助功能： 關鍵功能（如搜尋、訊息輸入）必須支援語音輸入與朗讀。
+1.2. 總體技術架構 (Tech Stack)
+* 前端 (Frontend):
+   * 技術框架: React (搭配 Next.js)。
+   * 應用程式型態: 漸進式網路應用程式 (PWA - Progressive Web App)。
+   * 核心優勢: 兼顧互動體驗、SEO、初始載入速度，且免上架、易更新，完美符合熟齡族群使用習慣。
+* 後端 (Backend):
+   * 技術框架: Node.js (搭配 Nest.js 框架)。
+   * 核心職責: 處理業務邏輯、資料庫互動、身份驗證、API 設計、即時通訊等。
+* 資料庫 (Database):
+   * 主要資料庫: PostgreSQL。
+   * 快取 (Cache): Redis，用於快取常用資料（如首頁活動、使用者 session）以提升反應速度。
+1.3. 雲端與第三方服務 (Cloud & 3rd Party Services)
+* 主機託管: Google Cloud Platform (GCP) 或 Amazon Web Services (AWS)。
+* 簡訊服務 (SMS): Twilio 或台灣本地服務商（如三竹資訊），用於手機驗證與平安通報。
+* 金流服務: 串接 LINE Pay、街口支付，以及信用卡金流閘道（如綠界科技 ECPay）。
+* 地圖服務: Google Maps API，用於活動地點顯示、路線規劃。
+* 保險服務: 與保險公司 API 串接，為認證團長的活動自動投保公共意外責任險。
+* 檔案儲存: Amazon S3 或 Google Cloud Storage，用於儲存使用者上傳的圖片（頭像、活動封面、證件等）。
+1.4. 資訊安全與監控 (Security & Monitoring)
+* 安全規範:
+   * 身份驗證: 全站 API 採用 OAuth 2.0 框架 (使用 JWT) 進行存取控制。
+   * 資料加密: 所有個人敏感資訊（PII），特別是 kyc_documents，必須在資料庫中加密儲存。傳輸過程全程使用 SSL/TLS 加密。
+   * 安全防護: 實施 Web 應用程式防火牆 (WAF)、防範常見網路攻擊（XSS, CSRF, SQL Injection）的策略。
+* 數據與性能監控:
+   * 使用者行為追蹤: 導入 Google Analytics 4 或 Mixpanel，以分析使用者流程、功能使用率。
+   * 系統性能監控: 導入 Sentry 或 Datadog，用於即時錯誤回報與系統性能監控，確保平台穩定性。
+第二部：增強型資料庫結構設計 (Database Schema)
+以下為考量到所有完整功能後的資料庫核心結構設計。
+-- 使用者相關
+CREATE TABLE "users" (
+ "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ "phone_number" varchar(20) UNIQUE NOT NULL,
+ "nickname" varchar(50),
+ "full_name" varchar(50), -- KYC後填入
+ "profile_picture_url" text,
+ "interests" text[], -- 興趣標籤陣列
+ "role" varchar(20) NOT NULL DEFAULT 'member', -- member, group_leader, brand_ambassador, admin
+ "status" varchar(20) NOT NULL DEFAULT 'active', -- active, suspended, pending_kyc, kyc_rejected
+ "reputation_score" int DEFAULT 100,
+ "created_at" timestamptz NOT NULL DEFAULT (now())
+);
+
+CREATE TABLE "user_kyc" (
+ "user_id" uuid PRIMARY KEY REFERENCES "users"("id"),
+ "document_front_url" text NOT NULL, -- 加密儲存路徑
+ "document_back_url" text NOT NULL, -- 加密儲存路徑
+ "submitted_at" timestamptz NOT NULL DEFAULT (now()),
+ "review_status" varchar(20) NOT NULL DEFAULT 'pending', -- pending, approved, rejected
+ "reviewed_by" uuid REFERENCES "users"("id"),
+ "reviewed_at" timestamptz,
+ "rejection_reason" text
+);
+
+CREATE TABLE "emergency_contacts" (
+ "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ "user_id" uuid NOT NULL REFERENCES "users"("id"),
+ "contact_name" varchar(50) NOT NULL,
+ "contact_phone" varchar(20) NOT NULL,
+ "is_default" boolean DEFAULT false
+);
+
+CREATE TABLE "child_accounts" (
+ "parent_user_id" uuid NOT NULL REFERENCES "users"("id"),
+ "child_user_id" uuid NOT NULL REFERENCES "users"("id"),
+ "status" varchar(20) NOT NULL DEFAULT 'pending', -- pending, active, revoked
+ PRIMARY KEY ("parent_user_id", "child_user_id")
+);
+
+-- 活動與課程相關
+CREATE TABLE "events" (
+ "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ "title" varchar(255) NOT NULL,
+ "description" text,
+ "type" varchar(20) NOT NULL, -- online_course, offline_activity
+ "category_id" uuid REFERENCES "categories"("id"),
+ "organizer_id" uuid NOT NULL REFERENCES "users"("id"),
+ "start_time" timestamptz NOT NULL,
+ "end_time" timestamptz NOT NULL,
+ "location_address" text,
+ "location_lat" decimal(9,6),
+ "location_lng" decimal(9,6),
+ "online_url" text,
+ "price" decimal(10,2) NOT NULL DEFAULT 0,
+ "max_participants" int,
+ "status" varchar(20) NOT NULL DEFAULT 'draft', -- draft, pending_approval, approved, completed, cancelled
+ "cover_image_url" text,
+ "recurring_rule" text, -- iCal RRULE for recurring events
+ "created_at" timestamptz NOT NULL DEFAULT (now())
+);
+
+CREATE TABLE "categories" (
+ "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ "name" varchar(50) UNIQUE NOT NULL
+);
+
+CREATE TABLE "tags" (
+ "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ "name" varchar(50) UNIQUE NOT NULL
+);
+
+CREATE TABLE "event_tags" (
+ "event_id" uuid NOT NULL REFERENCES "events"("id"),
+ "tag_id" uuid NOT NULL REFERENCES "tags"("id"),
+ PRIMARY KEY ("event_id", "tag_id")
+);
+
+CREATE TABLE "registrations" (
+ "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ "user_id" uuid NOT NULL REFERENCES "users"("id"),
+ "event_id" uuid NOT NULL REFERENCES "events"("id"),
+ "payment_status" varchar(20) NOT NULL DEFAULT 'pending', -- pending, paid, refunded, waitlisted
+ "attended_status" varchar(20) NOT NULL DEFAULT 'pending', -- pending, checked_in, absent
+ "registered_at" timestamptz NOT NULL DEFAULT (now())
+);
+
+-- 社群相關
+CREATE TABLE "groups" (
+ "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ "name" varchar(100) NOT NULL,
+ "description" text,
+ "cover_image_url" text,
+ "creator_id" uuid NOT NULL REFERENCES "users"("id"),
+ "status" varchar(20) NOT NULL DEFAULT 'public', -- public, private
+ "created_at" timestamptz NOT NULL DEFAULT (now())
+);
+
+CREATE TABLE "group_memberships" (
+ "user_id" uuid NOT NULL REFERENCES "users"("id"),
+ "group_id" uuid NOT NULL REFERENCES "groups"("id"),
+ "role" varchar(20) NOT NULL DEFAULT 'member', -- member, admin
+ "joined_at" timestamptz NOT NULL DEFAULT (now()),
+ PRIMARY KEY ("user_id", "group_id")
+);
+
+CREATE TABLE "group_posts" (
+ "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ "group_id" uuid NOT NULL REFERENCES "groups"("id"),
+ "user_id" uuid NOT NULL REFERENCES "users"("id"),
+ "content" text NOT NULL,
+ "created_at" timestamptz NOT NULL DEFAULT (now())
+);
+
+-- 互動與評價
+CREATE TABLE "reviews" (
+ "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ "reviewer_id" uuid NOT NULL REFERENCES "users"("id"),
+ "target_id" uuid NOT NULL,
+ "target_type" varchar(20) NOT NULL, -- 'user', 'event'
+ "rating" int NOT NULL, -- 1-5
+ "comment" text,
+ "created_at" timestamptz NOT NULL DEFAULT (now())
+);
+
+CREATE TABLE "user_follows" (
+ "follower_id" uuid NOT NULL REFERENCES "users"("id"),
+ "followed_id" uuid NOT NULL REFERENCES "users"("id"),
+ PRIMARY KEY ("follower_id", "followed_id")
+);
+
+CREATE TABLE "event_favorites" (
+ "user_id" uuid NOT NULL REFERENCES "users"("id"),
+ "event_id" uuid NOT NULL REFERENCES "events"("id"),
+ PRIMARY KEY ("user_id", "event_id")
+);
+
+-- 財務與通知
+CREATE TABLE "transactions" (
+ "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ "registration_id" uuid REFERENCES "registrations"("id"),
+ "user_id" uuid NOT NULL REFERENCES "users"("id"),
+ "amount" decimal(10,2) NOT NULL,
+ "type" varchar(20) NOT NULL, -- payment, refund, withdrawal
+ "status" varchar(20) NOT NULL, -- succeeded, failed
+ "payment_gateway" varchar(50),
+ "gateway_transaction_id" text,
+ "created_at" timestamptz NOT NULL DEFAULT (now())
+);
+
+CREATE TABLE "notifications" (
+ "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ "user_id" uuid NOT NULL REFERENCES "users"("id"),
+ "type" varchar(50) NOT NULL, -- event_reminder, new_review, new_follower_event, etc.
+ "content" text NOT NULL,
+ "link_url" text,
+ "is_read" boolean DEFAULT false,
+ "created_at" timestamptz NOT NULL DEFAULT (now())
+);
+
+第三部：各角色介面與完整功能規劃
+3.1. 一般用戶端 (Member Interface)
+* 註冊與個人中心:
+   * 登入/註冊: 手機簡訊驗證碼快速登入。
+   * 我的 (個人中心):
+      * 個人資料: 修改暱稱、頭像、管理個人興趣標籤。
+      * 我的活動: 顯示已報名、已完成、已收藏的活動列表，並提供**「加入行事曆」**功能。
+      * 我的社團: 管理已加入的常駐社團。
+      * 我的追蹤: 查看已追蹤的團長列表。
+      * 平安通報設定: 管理緊急聯絡人。
+      * 子女帳號關聯: 可主動發送邀請碼給子女，建立關聯帳號。
+      * 我的評價: 查看自己給出和收到的評價。
+      * 申請成為團長: 進入KYC身份驗證流程。
+* 探索與社群互動:
+   * 首頁: 清晰分類導覽、官方推薦、熱門活動、我追蹤的團長最新活動、個人化智慧推薦。
+   * 活動列表: 可依據分類、標籤、地區、時間進行多重篩選與排序。
+   * 活動詳情頁:
+      * 完整介紹、時間、地點 (內嵌Google Map)、費用。
+      * 主辦團長資訊（頭像、等級、過往評價、追蹤按鈕）。
+      * 活動問答區 (Q&A): 可在報名前向團長提問。
+      * 清晰的「立即報名/加入候補」與**「收藏活動」**按鈕。
+   * 用戶私訊 (Direct Messaging): 允許參與同活動/社團的學員與團長進行一對一溝通。
+* 報名與安全功能:
+   * 報名流程: 最多3次點擊完成報名付款；若額滿則自動進入候補名單。
+   * 平安通報: 在已報名的線下活動頁中，提供明顯的「我已平安抵達」、「我已安全離開」按鈕，以及「緊急求助SOS」按鈕。
+3.2. 認證團長端 (Group Leader Interface)
+* (包含所有一般用戶功能)
+* 團長儀表板 (Dashboard):
+   * 總覽: 顯示核心數據、待辦事項（如待回覆問題）、近期活動、收入統計。
+   * 進階數據分析: 提供活動頁瀏覽量、報名轉換率、學員輪廓分析（匿名化數據）。
+* 活動管理:
+   * 建立活動: 完整表單，可選擇分類、設定標籤、上傳圖片。
+   * 活動範本: 可將已建立的活動**「儲存為範本」**，方便快速建立週期性活動。
+   * 管理已發布活動: 編輯、複製、取消活動，查看報名狀況。
+* 學員管理:
+   * 學員名單: 下載參與者名單，可對學員發送活動前提醒。
+   * 手機端報到工具: 提供專屬介面，可透過掃描 QR Code 或點擊名單的方式為學員進行報到。
+* 收益管理:
+   * 查看每場活動的收入明細、平台抽成、可提領金額，並申請提領。
+3.3. 平台管理者後台 (Admin Panel)
+* 數據總覽 (Dashboard):
+   * 核心指標圖表化呈現： 活躍用戶數(DAU/MAU)、新增用戶、活動總數、總交易額(GMV)、平台收入等。
+* 用戶與權限管理:
+   * 使用者管理: 查看、搜尋、篩選所有使用者，管理其狀態（停權、黑名單）。
+   * 團長審核管理: 審核待認證的團長申請，查看KYC文件並進行批准或駁回。
+   * 團長等級管理: 管理團長晉升體系。
+* 內容與活動管理:
+   * 完整內容管理系統 (CMS): 可發布和管理平台公告、專題文章、新手指南(FAQ)、成功故事等。
+   * 活動審核: 審核由團長提交的「待審批」活動，確保內容品質。
+   * 官方活動建立: 建立與管理「官方主辦」活動。
+* 營運與行銷工具:
+   * 檢舉與客訴管理: 處理使用者提交的檢舉案件，維護社群秩序。
+   * 優惠券與折扣碼系統: 建立不同規則（如滿額折、首購優惠、特定活動折扣）的優惠碼。
+   * 禮物卡系統管理: 生成與管理「樂活禮物卡」。
+* 財務管理:
+   * 查看所有交易紀錄、金流對帳。
+   * 處理團長的提領申請。
+   * 管理平台抽成比例、VIP會籍方案等系統設定。
+第四部：API 端點設計 (High-Level API Endpoint Design)
+此處提供一個高層次的 RESTful API 設計，作為前後端開發的契約。
+* 認證 (Auth)
+   * POST /auth/request-otp: 發送手機驗證碼
+   * POST /auth/login: 使用驗證碼登入/註冊
+* 使用者 (Users)
+   * GET /users/me: 獲取當前使用者資訊
+   * PUT /users/me: 更新當前使用者資訊
+   * GET /users/:id: 獲取指定使用者公開資訊
+   * POST /users/me/kyc: 提交KYC申請
+* 活動 (Events)
+   * GET /events: 獲取活動列表 (含篩選、排序)
+   * POST /events: (團長) 建立新活動
+   * GET /events/:id: 獲取單一活動詳情
+   * PUT /events/:id: (團長) 更新活動
+   * POST /events/:id/register: 報名活動
+* 社團 (Groups)
+   * GET /groups: 獲取社團列表
+   * POST /groups: 建立新社團
+   * GET /groups/:id: 獲取單一社團詳情
+   * POST /groups/:id/join: 加入社團
+   * GET /groups/:id/posts: 獲取社團貼文
+   * POST /groups/:id/posts: 在社團內發布貼文
+* 支付 (Payments)
+   * POST /payments/create-order: 建立支付訂單 (回傳金流閘道所需資訊)
+   * POST /payments/webhook: 接收金流閘道的回調通知
+* 管理後台 (Admin)
+   * GET /admin/users: 管理員獲取使用者列表
+   * PUT /admin/users/:id/status: 管理員更新使用者狀態
+   * GET /admin/kyc-requests: 管理員獲取KYC申請列表
+   * POST /admin/kyc-requests/:id/approve: 管理員批准KYC
+   * POST /admin/events/:id/approve: 管理員批准活動

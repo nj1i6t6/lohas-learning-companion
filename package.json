@@ -1,0 +1,16 @@
+{
+  "name": "lohas-learning-companion-root",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "push:github": "node ./scripts/push-with-node.js"
+  },
+  "dependencies": {
+    "isomorphic-git": "^1.25.7"
+  },
+  "description": "- **專案進度 (v1.0).txt** - 📈 **主要進度文件** (已整合完成報告)\r - **快速啟動指南.md** - 🚀 立即啟動和測試說明\r - **開發指南 (v1.0).txt** - 📚 技術規格和開發標準\r - **專案文件(v1.0).txt** - 📑 原始需求和規劃文件",
+  "main": "index.js",
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
+}
