@@ -19,10 +19,12 @@ const path = require('path');
   const gitDir = path.join(dir, '.git');
   const isRepo = fs.existsSync(gitDir);
   if (!isRepo) {
+    console.log('[git] init repo @ main');
     await git.init({ fs, dir, defaultBranch: 'main' });
   }
 
   // Stage all changes (add or remove) using statusMatrix
+  console.log('[git] scan working tree');
   const statusMatrix = await git.statusMatrix({ fs, dir });
   for (const row of statusMatrix) {
     const filepath = row[0];
@@ -30,15 +32,19 @@ const path = require('path');
     const stage = row[3];
     if (workdir !== stage) {
       if (workdir === 0) {
+        console.log('[git] remove', filepath);
         await git.remove({ fs, dir, filepath });
       } else {
+        console.log('[git] add', filepath);
         await git.add({ fs, dir, filepath });
       }
     }
   }
-  const hasChanges = statusMatrix.some(row => row[2] !== row[3]);
-  if (hasChanges) {
+  try {
+    console.log('[git] commit');
     await git.commit({ fs, dir, message: 'chore: initial push', author });
+  } catch (e) {
+    console.log('[git] commit skipped:', e.message || e);
   }
 
   // Set remote origin if missing
@@ -48,6 +54,7 @@ const path = require('path');
     hasRemote = !!url;
   } catch {}
   if (!hasRemote) {
+    console.log('[git] add remote origin', remoteUrl);
     await git.addRemote({ fs, dir, remote: 'origin', url: remoteUrl, force: true });
   }
 
@@ -76,8 +83,9 @@ const path = require('path');
   };
 
   try {
+    console.log('[git] push main -> origin');
     await git.push({ fs, http, dir, remote: 'origin', ref: 'main', onAuth });
-    console.log('Pushed to', remoteUrl);
+    console.log('[git] push OK:', remoteUrl);
   } catch (e) {
     console.error('Push failed:', e.message);
     if (!ghToken) {
